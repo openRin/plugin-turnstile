@@ -73,8 +73,13 @@ export async function verifyTurnstileWithConfig(
     throw new AppError("VALIDATION_ERROR", 400, "turnstile.unavailable");
   }
 
-  const data = (await response.json()) as { success?: boolean };
-  if (!data.success) {
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    throw new AppError("VALIDATION_ERROR", 400, "turnstile.unavailable");
+  }
+  if (!data || typeof data !== "object" || (data as { success?: unknown }).success !== true) {
     throw new AppError("VALIDATION_ERROR", 400, "turnstile.failed");
   }
 }
