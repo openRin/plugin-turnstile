@@ -74,7 +74,7 @@ export interface TurnstileService {
 ## 后台界面与域名白名单
 
 - **设置插槽**：向 `settings:sections` 挂载 `TurnstileSettingsSection.vue`（ID：`turnstile-settings`，`order: 50`），配置入口为 `https://blog.example.com/admin/settings`。
-- **多语言文案**：通过 `admin.addMessages` 注册 `adminModules.mod_turnstile`（`en` / `zh-CN` / `zh-TW` / `ja`）。
+- **多语言文案**：插件显示名与简介通过 `rin.plugin.json` 的 `i18n` 字段提供（`en` / `zh-CN` / `zh-TW` / `ja`）。
 - **Cloudflare Dashboard 白名单**：在 **Turnstile → Add Widget → Hostname Management** 中加入生产域名（如 `blog.example.com`）与可选本地开发域名（`localhost`）。
 
 ## 其他插件如何扩展或集成
@@ -155,7 +155,7 @@ plugin-turnstile/
 └── src/
     ├── server.ts                      # 注册 turnstile 服务与 admin:settings-sections
     ├── verify.ts                      # verifyTurnstileIfEnabled & verifyTurnstileWithConfig
-    ├── admin.ts                       # 注册 settings:sections 插槽与模块文案
+    ├── admin.ts                       # 注册 settings:sections 插槽
     └── TurnstileSettingsSection.vue   # 后台设置页 Turnstile 配置卡片
 ```
 

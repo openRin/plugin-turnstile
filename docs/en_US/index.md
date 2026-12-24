@@ -74,7 +74,7 @@ export interface TurnstileService {
 ## Admin UI & Hostname Checklist
 
 - **Settings Slot**: registers `TurnstileSettingsSection.vue` into `settings:sections` (ID: `turnstile-settings`, `order: 50`), configured at `https://blog.example.com/admin/settings`.
-- **Scoped Messages**: registers `adminModules.mod_turnstile` (`en`, `zh-CN`, `zh-TW`, `ja`).
+- **Localized Metadata**: plugin display name and description are declared via `rin.plugin.json` (`en`, `zh-CN`, `zh-TW`, `ja`).
 - **Cloudflare Dashboard Checklist**: under **Turnstile → Add Widget → Hostname Management**, add your production hostname (e.g. `blog.example.com`) and optional local dev hostname (`localhost`).
 
 ## Extending or Integrating
@@ -155,7 +155,7 @@ plugin-turnstile/
 └── src/
     ├── server.ts                      # Registers turnstile service & admin:settings-sections
     ├── verify.ts                      # verifyTurnstileIfEnabled & verifyTurnstileWithConfig
-    ├── admin.ts                       # Registers settings:sections slot & i18n labels
+    ├── admin.ts                       # Registers settings:sections slot
     └── TurnstileSettingsSection.vue   # Admin Settings Turnstile form card
 ```
 
