@@ -1,7 +1,7 @@
 import type { RinD1Database } from "@openrin/contracts";
 import { SETTING_KEYS } from "@openrin/core";
 import { AppError } from "@openrin/server/errors";
-import { safeJsonParse } from "@openrin/server/utils";
+import { readResponseBytesLimited, safeJsonParse } from "@openrin/server/utils";
 
 export interface StoredTurnstilePublic {
   enabled: boolean;
@@ -10,6 +10,8 @@ export interface StoredTurnstilePublic {
 
 const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const TURNSTILE_CONFIG_CACHE_TTL_MS = 30_000;
+const TURNSTILE_MAX_RESPONSE_BYTES = 16 * 1024;
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 interface CachedTurnstileConfig {
   readonly pub: StoredTurnstilePublic;
@@ -37,7 +39,9 @@ export async function verifyTurnstileWithConfig(
   remoteIp: string | undefined,
   fetchFn: (input: string | URL | Request, init?: RequestInit) => Promise<Response> = fetch,
 ): Promise<void> {
-  if (!pub.enabled || !pub.siteKey.trim() || !secret.trim()) {
+  const siteKey = typeof pub?.siteKey === "string" ? pub.siteKey.trim() : "";
+  const trimmedSecret = typeof secret === "string" ? secret.trim() : "";
+  if (!pub?.enabled || !siteKey || !trimmedSecret) {
     return;
   }
 
@@ -47,7 +51,7 @@ export async function verifyTurnstileWithConfig(
   }
 
   const form = new URLSearchParams({
-    secret: secret.trim(),
+    secret: trimmedSecret,
     response: trimmedToken,
   });
   if (remoteIp) {
@@ -60,22 +64,32 @@ export async function verifyTurnstileWithConfig(
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: form.toString(),
+      redirect: "manual",
       signal: AbortSignal.timeout(8_000),
     });
   } catch {
     throw new AppError("VALIDATION_ERROR", 400, "turnstile.unavailable");
   }
 
-  if (!response.ok) {
+  if (
+    response.type === "opaqueredirect" ||
+    (response.status >= 300 && response.status < 400) ||
+    !response.ok
+  ) {
     await response.body?.cancel().catch(() => {
       // Best-effort stream cleanup before throwing turnstile.unavailable.
     });
     throw new AppError("VALIDATION_ERROR", 400, "turnstile.unavailable");
   }
 
+  const rawBytes = await readResponseBytesLimited(response, TURNSTILE_MAX_RESPONSE_BYTES);
+  if (!rawBytes) {
+    throw new AppError("VALIDATION_ERROR", 400, "turnstile.unavailable");
+  }
+
   let data: unknown;
   try {
-    data = await response.json();
+    data = JSON.parse(utf8Decoder.decode(rawBytes));
   } catch {
     throw new AppError("VALIDATION_ERROR", 400, "turnstile.unavailable");
   }
