@@ -16,16 +16,19 @@ const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 interface CachedTurnstileConfig {
   readonly pub: StoredTurnstilePublic;
   readonly secret: string;
+  readonly epoch: number;
   readonly expiresAt: number;
 }
 
 const turnstileConfigCache = new WeakMap<object, CachedTurnstileConfig>();
+let turnstileConfigCacheEpoch = 0;
 
 function toWeakMapKey(candidate: unknown): object | null {
   return candidate !== null && typeof candidate === "object" ? candidate : null;
 }
 
 export function invalidateTurnstileConfigCache(db?: unknown): void {
+  turnstileConfigCacheEpoch += 1;
   const key = toWeakMapKey(db);
   if (key) {
     turnstileConfigCache.delete(key);
@@ -109,11 +112,12 @@ export async function verifyTurnstileIfEnabled(
 
   const key = toWeakMapKey(db);
   const now = Date.now();
+  const epoch = turnstileConfigCacheEpoch;
   let pub: StoredTurnstilePublic;
   let secret: string;
 
   const cached = key ? turnstileConfigCache.get(key) : undefined;
-  if (cached && cached.expiresAt > now) {
+  if (cached && cached.epoch === epoch && cached.expiresAt > now) {
     pub = cached.pub;
     secret = cached.secret;
   } else {
@@ -128,10 +132,11 @@ export async function verifyTurnstileIfEnabled(
       siteKey: "",
     });
     secret = safeJsonParse<string>(map.get(SETTING_KEYS.TURNSTILE_SECRET), "");
-    if (key) {
+    if (key && epoch === turnstileConfigCacheEpoch) {
       turnstileConfigCache.set(key, {
         pub,
         secret,
+        epoch,
         expiresAt: now + TURNSTILE_CONFIG_CACHE_TTL_MS,
       });
     }

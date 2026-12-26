@@ -59,8 +59,8 @@ const turnstileSettingsSection: AdminSettingsSection & {
     }
   },
   afterWrite({ env, db }) {
-    invalidateTurnstileConfigCache(env.DB);
-    invalidateTurnstileConfigCache(db);
+    // Increments the global cache epoch, invalidating env.DB and all D1 session wrappers.
+    invalidateTurnstileConfigCache(env.DB ?? db);
   },
 };
 
