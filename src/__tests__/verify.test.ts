@@ -73,6 +73,94 @@ describe("turnstile config cache", () => {
     expect(getQueries()).toBe(2);
   });
 
+  test("invalidating via env.DB clears cached config populated by a distinct D1 session wrapper", async () => {
+    const sqlite = new Database(":memory:");
+    sqlite.exec("CREATE TABLE site_settings (key TEXT PRIMARY KEY, value_json TEXT)");
+    sqlite
+      .prepare("INSERT INTO site_settings (key, value_json) VALUES (?, ?)")
+      .run(SETTING_KEYS.TURNSTILE_PUBLIC, JSON.stringify({ enabled: true, siteKey: "site-k" }));
+    sqlite
+      .prepare("INSERT INTO site_settings (key, value_json) VALUES (?, ?)")
+      .run(SETTING_KEYS.TURNSTILE_SECRET, JSON.stringify("secret-k"));
+
+    const envDb = createCountingDb(sqlite);
+    const sessionDb = createCountingDb(sqlite);
+    expect(envDb.db).not.toBe(sessionDb.db);
+
+    const okFetch = async () => new Response(JSON.stringify({ success: true }), { status: 200 });
+
+    // Populate cache via session wrapper object (distinct identity from env.DB)
+    await verifyTurnstileIfEnabled(sessionDb.db, "tok-1", "127.0.0.1", false, okFetch);
+    await verifyTurnstileIfEnabled(sessionDb.db, "tok-2", "127.0.0.1", false, okFetch);
+    expect(sessionDb.getQueries()).toBe(1);
+
+    // Also populate env.DB entry so both wrappers are cached
+    await verifyTurnstileIfEnabled(envDb.db, "tok-3", "127.0.0.1", false, okFetch);
+    expect(envDb.getQueries()).toBe(1);
+
+    // Disable Turnstile in DB; session wrapper still serves stale cached config
+    sqlite
+      .prepare("UPDATE site_settings SET value_json = ? WHERE key = ?")
+      .run(JSON.stringify({ enabled: false, siteKey: "" }), SETTING_KEYS.TURNSTILE_PUBLIC);
+    await expect(
+      verifyTurnstileIfEnabled(sessionDb.db, "", "127.0.0.1", false, okFetch),
+    ).rejects.toThrow(/turnstile\.required/);
+    expect(sessionDb.getQueries()).toBe(1);
+
+    // Invalidating via env.DB bumps the global cache epoch and immediately clears sessionDb's entry
+    invalidateTurnstileConfigCache(envDb.db);
+    await verifyTurnstileIfEnabled(sessionDb.db, "", "127.0.0.1", false, okFetch);
+    expect(sessionDb.getQueries()).toBe(2);
+    expect(envDb.getQueries()).toBe(1);
+  });
+
+  test("in-flight read started before invalidation does not repopulate stale cache", async () => {
+    let queries = 0;
+    let enabled = true;
+    let releaseFirstRead!: () => void;
+    const firstReadGate = new Promise<void>((resolve) => {
+      releaseFirstRead = resolve;
+    });
+
+    const wrapStmt = () => ({
+      bind: () => wrapStmt(),
+      all: async <T = unknown>() => {
+        queries += 1;
+        const snapshotEnabled = enabled;
+        if (queries === 1) {
+          await firstReadGate;
+        }
+        const results = [
+          {
+            key: SETTING_KEYS.TURNSTILE_PUBLIC,
+            value_json: JSON.stringify({
+              enabled: snapshotEnabled,
+              siteKey: snapshotEnabled ? "site-k" : "",
+            }),
+          },
+          { key: SETTING_KEYS.TURNSTILE_SECRET, value_json: JSON.stringify("secret-k") },
+        ] as T[];
+        return { success: true, results, meta: {} };
+      },
+    });
+    const db = { prepare: () => wrapStmt() } as unknown as RinD1Database;
+    const otherWrapper = { prepare: () => wrapStmt() } as unknown as RinD1Database;
+    const okFetch = async () => new Response(JSON.stringify({ success: true }), { status: 200 });
+
+    const inFlight = verifyTurnstileIfEnabled(db, "tok-1", "127.0.0.1", false, okFetch);
+    // Wait a tick so the first read enters the gate
+    await Promise.resolve();
+
+    enabled = false;
+    invalidateTurnstileConfigCache(otherWrapper);
+    releaseFirstRead();
+    await inFlight;
+
+    // Next call must re-query rather than serving the stale in-flight result
+    await verifyTurnstileIfEnabled(db, "", "127.0.0.1", false, okFetch);
+    expect(queries).toBe(2);
+  });
+
   test("bypassForAdmin skips DB lookup and fetch", async () => {
     const { db, getQueries } = createSettingsDb(
       JSON.stringify({ enabled: true, siteKey: "site-k" }),
